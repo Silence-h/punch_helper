@@ -35,6 +35,27 @@ jobs:
           cp src/android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp src/android/app/src/main/kotlin/com/example/punch_helper/MainActivity.kt android/app/src/main/kotlin/com/example/punch_helper/MainActivity.kt
 
+      - name: Enable core library desugaring
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          kts = Path("android/app/build.gradle.kts")
+          groovy = Path("android/app/build.gradle")
+          target = kts if kts.exists() else groovy
+          if not target.exists():
+              raise SystemExit("no gradle file found")
+          text = target.read_text(encoding="utf-8")
+          if "punch_helper_desugaring" in text:
+              print("desugaring already enabled")
+          else:
+              if target.suffix == ".kts":
+                  block = '\nandroid {\n    compileOptions {\n        isCoreLibraryDesugaringEnabled = true\n    }\n}\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")\n}\n'
+              else:
+                  block = '\nandroid {\n    compileOptions {\n        coreLibraryDesugaringEnabled true\n    }\n}\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.3"\n}\n'
+              target.write_text(text + '\n// punch_helper_desugaring\n' + block, encoding="utf-8")
+              print("enabled desugaring in", target)
+          PY
+
       - name: Flutter pub get
         run: flutter pub get
 
