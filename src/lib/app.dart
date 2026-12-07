@@ -10,11 +10,15 @@ class PunchApp extends StatelessWidget {
   final HolidayCalendar calendar;
   final ReminderService reminders;
 
+  /// 启动阶段收集到的问题；非空时在界面顶部显示，便于定位白屏原因。
+  final List<String> startupIssues;
+
   const PunchApp({
     super.key,
     required this.store,
     required this.calendar,
     required this.reminders,
+    this.startupIssues = const <String>[],
   });
 
   @override
@@ -27,6 +31,74 @@ class PunchApp extends StatelessWidget {
         useMaterial3: true,
       ),
       home: HomeScreen(store: store, calendar: calendar, reminders: reminders),
+      builder: (context, child) {
+        if (startupIssues.isEmpty) return child ?? const SizedBox.shrink();
+        return Stack(
+          children: [
+            child ?? const SizedBox.shrink(),
+            _StartupIssueBanner(issues: startupIssues),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// 顶部红色提示条：点箭头展开可查看完整错误，方便把错误文字发我定位。
+class _StartupIssueBanner extends StatefulWidget {
+  final List<String> issues;
+
+  const _StartupIssueBanner({required this.issues});
+
+  @override
+  State<_StartupIssueBanner> createState() => _StartupIssueBannerState();
+}
+
+class _StartupIssueBannerState extends State<_StartupIssueBanner> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: Material(
+        color: Colors.red.shade50,
+        elevation: 4,
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListTile(
+                leading: Icon(Icons.error_outline, color: Colors.red.shade700),
+                title: Text(
+                  '启动时有 ${widget.issues.length} 项问题，点此展开',
+                  style: TextStyle(color: Colors.red.shade900, fontSize: 14),
+                ),
+                trailing: Icon(
+                  _expanded ? Icons.expand_less : Icons.expand_more,
+                  color: Colors.red.shade700,
+                ),
+                onTap: () => setState(() => _expanded = !_expanded),
+              ),
+              if (_expanded)
+                Container(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  height: 180,
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      widget.issues.join('\n\n'),
+                      style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
