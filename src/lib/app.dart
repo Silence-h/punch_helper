@@ -56,18 +56,21 @@ class _StartupIssueBanner extends StatefulWidget {
 
 class _StartupIssueBannerState extends State<_StartupIssueBanner> {
   bool _expanded = false;
+  bool _dismissed = false;
 
   @override
   Widget build(BuildContext context) {
+    if (_dismissed) return const SizedBox.shrink();
     return Positioned(
-      top: 0,
+      // 放底部，避免遮住顶部 AppBar 的设置按钮
+      bottom: 0,
       left: 0,
       right: 0,
       child: Material(
         color: Colors.red.shade50,
         elevation: 4,
         child: SafeArea(
-          bottom: false,
+          top: false,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -78,9 +81,20 @@ class _StartupIssueBannerState extends State<_StartupIssueBanner> {
                   '启动时有 ${widget.issues.length} 项问题，点此展开',
                   style: TextStyle(color: Colors.red.shade900, fontSize: 14),
                 ),
-                trailing: Icon(
-                  _expanded ? Icons.expand_less : Icons.expand_more,
-                  color: Colors.red.shade700,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _expanded ? Icons.expand_less : Icons.expand_more,
+                      color: Colors.red.shade700,
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 18),
+                      color: Colors.red.shade700,
+                      tooltip: '关闭提示',
+                      onPressed: () => setState(() => _dismissed = true),
+                    ),
+                  ],
                 ),
                 onTap: () => setState(() => _expanded = !_expanded),
               ),
