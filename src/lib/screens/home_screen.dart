@@ -223,6 +223,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               icon: const Icon(Icons.restart_alt, size: 16),
               label: const Text('重置今日状态'),
             ),
+            const SizedBox(height: 8),
+            Center(
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => SettingsScreen(
+                        store: widget.store,
+                        calendar: widget.calendar,
+                        reminders: widget.reminders,
+                      ),
+                    ),
+                  );
+                  setState(() {});
+                },
+                icon: const Icon(Icons.settings_outlined, size: 16),
+                label: const Text('设置提醒时间 / 打卡目标'),
+              ),
+            ),
             const SizedBox(height: 24),
             Text(
               '下次提醒：${settings.timeLabel}${isWorkday ? '' : '（今天休息，不提醒）'}\n'
