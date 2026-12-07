@@ -1,0 +1,23 @@
+# Flutter/Dart 构建产物
+.dart_tool/
+.packages
+.pub-cache/
+build/
+*.lock
+pubspec.lock
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# 脚手架生成目录（由 bootstrap 从 src/ 生成，不入库）
+/lib/
+/android/
+/ios/
+/assets/
+/test/
+pubspec.yaml
+analysis_options.yaml
+
+# 注意：src/ 下的源码是要入库的，不要忽略 src/
