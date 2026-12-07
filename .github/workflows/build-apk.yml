@@ -5,6 +5,11 @@ on:
   push:
     branches: [main, master]
 
+# 同一分支只允许一个编译任务，避免并发抢 Maven 依赖触发 429
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -25,6 +30,17 @@ jobs:
 
       - name: Generate Android scaffold
         run: flutter create --platforms=android --org com.example --project-name punch_helper .
+
+      # 缓存 Gradle 依赖，减少 Maven Central 请求，规避 429 限流
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/**/*.gradle', 'android/**/*.gradle.kts') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Overlay app source
         run: |
@@ -54,6 +70,23 @@ jobs:
                   block = '\nandroid {\n    compileOptions {\n        coreLibraryDesugaringEnabled true\n    }\n}\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.3"\n}\n'
               target.write_text(text + '\n// punch_helper_desugaring\n' + block, encoding="utf-8")
               print("enabled desugaring in", target)
+          PY
+
+      # AGP8 的 R8 full mode 会剥离 Gson 泛型签名，导致 zonedSchedule 在
+      # Release 包抛 "Missing type parameter"，这里关闭 full mode。
+      - name: Disable R8 full mode
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/gradle.properties")
+          text = p.read_text(encoding="utf-8") if p.exists() else ""
+          if "android.enableR8.fullMode" not in text:
+              with p.open("a", encoding="utf-8") as f:
+                  f.write("\n# punch_helper: fix Gson 'Missing type parameter' in release build\n")
+                  f.write("android.enableR8.fullMode=false\n")
+              print("disabled R8 full mode")
+          else:
+              print("already configured")
           PY
 
       - name: Flutter pub get
