@@ -10,14 +10,19 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // 收集启动阶段的问题，展示在界面上，避免 release 模式下静默白屏。
+  // 定时排程一次会排 60 天，同类错误会重复几十次，这里去重并限量，避免刷屏。
   final startupIssues = <String>[];
+  void addIssue(String message) {
+    if (startupIssues.length >= 30) return;
+    if (!startupIssues.contains(message)) startupIssues.add(message);
+  }
 
   FlutterError.onError = (details) {
-    startupIssues.add(details.exceptionAsString());
+    addIssue(details.exceptionAsString());
     FlutterError.presentError(details);
   };
   WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
-    startupIssues.add(error.toString());
+    addIssue(error.toString());
     return true;
   };
 
@@ -26,12 +31,12 @@ Future<void> main() async {
   try {
     store = await StateStore.create();
   } catch (e) {
-    startupIssues.add('本地存储读取失败：$e');
+    addIssue('本地存储读取失败：$e');
     try {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       store = await StateStore.create();
     } catch (e2) {
-      startupIssues.add('内存存储也失败：$e2');
+      addIssue('内存存储也失败：$e2');
     }
   }
 
@@ -40,7 +45,7 @@ Future<void> main() async {
   try {
     calendar = await HolidayCalendar.load();
   } catch (e) {
-    startupIssues.add('节假日表加载失败：$e');
+    addIssue('节假日表加载失败：$e');
     calendar = HolidayCalendar(
       holidays: const <String>{},
       workdays: const <String>{},
@@ -60,14 +65,14 @@ Future<void> main() async {
   try {
     await reminders.initialize();
   } catch (e) {
-    startupIssues.add('通知初始化失败：$e');
+    addIssue('通知初始化失败：$e');
   }
 
   // 5. 排提醒：失败也不能挡住主界面。
   try {
     await reminders.rescheduleAll();
   } catch (e) {
-    startupIssues.add('提醒排程失败：$e');
+    addIssue('提醒排程失败：$e');
   }
 
   // 6. 无论如何都进入主界面；如有问题，顶部显示提示条。
