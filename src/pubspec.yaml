@@ -4,17 +4,20 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: '>=3.3.0 <4.0.0'
+  sdk: '>=3.10.0 <4.0.0'
 
 dependencies:
   flutter:
     sdk: flutter
   flutter_local_notifications: ^17.2.3
-  timezone: ^0.9.4
+  timezone: ^0.11.2
   shared_preferences: ^2.3.2
-  device_apps: ^2.3.0
   url_launcher: ^6.3.0
 
+# flutter_local_notifications 17.x 固定了旧 timezone，但旧 timezone 不支持 Dart 3。
+# 这里强制使用兼容 Dart 3 的 timezone 0.11.x，其 API 与 0.9.x 保持一致。
+dependency_overrides:
+  timezone: ^0.11.2
 
 dev_dependencies:
   flutter_test:

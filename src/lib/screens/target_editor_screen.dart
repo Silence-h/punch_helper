@@ -1,4 +1,3 @@
-import 'package:device_apps/device_apps.dart';
 import 'package:flutter/material.dart';
 
 import '../models/checkin_target.dart';
@@ -55,7 +54,7 @@ class _TargetEditorScreenState extends State<TargetEditorScreen> {
       return;
     }
 
-    final picked = await showModalBottomSheet<Application>(
+    final picked = await showModalBottomSheet<InstalledApp>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => SafeArea(
@@ -74,7 +73,7 @@ class _TargetEditorScreenState extends State<TargetEditorScreen> {
                 itemBuilder: (_, i) {
                   final app = apps[i];
                   return ListTile(
-                    title: Text(app.appName),
+                    title: Text(app.appName.isEmpty ? app.packageName : app.appName),
                     subtitle: Text(app.packageName,
                         style: const TextStyle(fontSize: 11)),
                     onTap: () => Navigator.pop(ctx, app),
