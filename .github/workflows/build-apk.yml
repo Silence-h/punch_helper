@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -33,6 +33,7 @@ jobs:
           cp src/pubspec.yaml pubspec.yaml
           cp src/analysis_options.yaml analysis_options.yaml
           cp src/android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp src/android/app/src/main/kotlin/com/example/punch_helper/MainActivity.kt android/app/src/main/kotlin/com/example/punch_helper/MainActivity.kt
 
       - name: Flutter pub get
         run: flutter pub get
