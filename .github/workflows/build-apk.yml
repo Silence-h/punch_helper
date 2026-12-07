@@ -1,0 +1,52 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:  # 手动点按钮触发
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android scaffold
+        run: flutter create --platforms=android --org com.example --project-name punch_helper .
+
+      - name: Overlay app source
+        run: |
+          cp -r src/lib/. lib/
+          cp -r src/assets/. assets/
+          cp src/pubspec.yaml pubspec.yaml
+          cp src/analysis_options.yaml analysis_options.yaml
+          cp src/android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Analyze (non-blocking)
+        continue-on-error: true
+        run: flutter analyze
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: punch_helper_apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 90
