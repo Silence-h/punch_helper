@@ -10,21 +10,25 @@ import 'state_store.dart';
 
 /// 定时提醒服务。
 ///
-/// 设计要点（不要改成"到点跑代码判断状态"）：
-/// 1. 每次状态/设置变化时，重新排未来 N 天每天的固定时间通知（预约时替换）。
-/// 2. 当天全部完成 → 取消当天催办；若开启 notifyWhenDone 则重新排一条"已完成"确认。
-/// 3. 即时确认立刻 show()，并用 instantConfirmDate 做当天去重。
+/// 支持"上班 / 下班"两个独立时段：
+/// 1. 每个时段各自开关、各自时间、各自完成状态，互不影响。
+/// 2. 每次状态/设置变化时，重新排未来 N 天两个时段的通知（预约时替换）。
+/// 3. 某时段全部完成 → 取消该时段催办；若开启 notifyWhenDone 则排"已完成"确认。
+/// 4. 即时确认立刻 show()，并按 日期+时段 去重。
 class ReminderService {
   static const _channelId = 'checkin_channel';
   static const _channelName = '打卡提醒';
-  static const _channelDesc = '每日下班打卡提醒与完成确认';
+  static const _channelDesc = '上下班打卡提醒与完成确认';
 
-  /// 当天通知 id 用日期编码，保证唯一且不冲突（如 20261207）。
-  static int notificationIdFor(DateTime date) =>
-      date.year * 10000 + date.month * 100 + date.day;
+  /// 某天某时段的通知 id，保证两个时段不冲突（如 202612081 / 202612082）。
+  static int notificationIdFor(DateTime date, ReminderSlot slot) {
+    final base = date.year * 10000 + date.month * 100 + date.day;
+    return base * 10 + (slot == ReminderSlot.morning ? 1 : 2);
+  }
 
-  /// 即时确认用独立 id，不与每日通知冲突。
-  static const int instantConfirmId = 990001;
+  /// 即时确认用独立 id，不与每日通知冲突，且区分时段。
+  static int instantConfirmIdFor(ReminderSlot slot) =>
+      slot == ReminderSlot.morning ? 990001 : 990002;
 
   final FlutterLocalNotificationsPlugin _plugin;
   final StateStore _store;
@@ -78,21 +82,22 @@ class ReminderService {
     return NotificationDetails(android: android);
   }
 
-  DateTime _dateAtTime(DateTime date, AppSettings s) => DateTime(
+  DateTime _dateAtTime(DateTime date, ReminderSlot slot, AppSettings s) =>
+      DateTime(
         date.year,
         date.month,
         date.day,
-        s.reminderHour,
-        s.reminderMinute,
+        s.hourFor(slot),
+        s.minuteFor(slot),
       );
 
-  tz.TZDateTime _tzDateAtTime(DateTime date, AppSettings s) {
-    final d = _dateAtTime(date, s);
+  tz.TZDateTime _tzDateAtTime(DateTime date, ReminderSlot slot, AppSettings s) {
+    final d = _dateAtTime(date, slot, s);
     return tz.TZDateTime(tz.local, d.year, d.month, d.day, d.hour, d.minute);
   }
 
-  /// 全量重排：先取消已有每日通知，再为未来 [days] 天的工作日排通知。
-  /// 这是"预约时替换"的核心——通知内容在排程时就根据当天状态决定好。
+  /// 全量重排：先取消已有通知，再为未来 [days] 天两个时段排通知。
+  /// 每个时段独立判断开关、工作日、时间点与完成状态。
   Future<void> rescheduleAll({int days = 60}) async {
     final settings = _store.settings;
 
@@ -101,45 +106,47 @@ class ReminderService {
 
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    for (var i = 0; i < days; i++) {
-      final date = DateTime(today.year, today.month, today.day + i);
-      final override = _store.dateOverride(date);
-      if (!_calendar.isWorkday(date, settings, override)) continue;
 
-      final targetTime = _dateAtTime(date, settings);
-      // 已过时间点就不再补排（避免深夜突然响）。
-      if (targetTime.isBefore(now)) continue;
+    for (final slot in ReminderSlot.values) {
+      if (!settings.enabledFor(slot)) continue; // 关掉的时段完全不排
 
-      final allDone = _store.isAllDone(date);
-      final remaining = _store.remainingCount(date);
+      for (var i = 0; i < days; i++) {
+        final date = DateTime(today.year, today.month, today.day + i);
+        final override = _store.dateOverride(date);
+        if (!_calendar.isWorkday(date, settings, override)) continue;
 
-      if (allDone) {
-        // 已完成：只有"已完成也通知"开启时才排确认，且即时确认已发过则不再重复。
-        if (!settings.notifyWhenDone) continue;
-        if (settings.instantConfirm &&
-            _store.instantConfirmDate == dateKey(date)) {
-          continue;
+        final targetTime = _dateAtTime(date, slot, settings);
+        // 已过时间点就不再补排（避免深夜突然响）。
+        if (!targetTime.isAfter(now)) continue;
+
+        final allDone = _store.isAllDone(date, slot);
+        final remaining = _store.remainingCount(date, slot);
+        final slotLabel = slot.label;
+
+        if (allDone) {
+          // 已完成：只有"已完成也通知"开启时才排确认。
+          if (!settings.notifyWhenDone) continue;
+          await _zonedSchedule(
+            id: notificationIdFor(date, slot),
+            title: '$slotLabel打卡已完成 ✓',
+            body: '${settings.timeLabelFor(slot)} · ${slot.label}打卡全部 ${_store.enabledTargets.length} 项已完成。',
+            scheduled: _tzDateAtTime(date, slot, settings),
+          );
+        } else {
+          if (!settings.remindOnIncomplete) continue;
+          await _zonedSchedule(
+            id: notificationIdFor(date, slot),
+            title: '该$slotLabel打卡了 ⏰',
+            body: '今天$slotLabel还有 $remaining 项没打卡：${_pendingNames(date, slot)}',
+            scheduled: _tzDateAtTime(date, slot, settings),
+          );
         }
-        await _zonedSchedule(
-          id: notificationIdFor(date),
-          title: '今日打卡已完成 ✓',
-          body: '${settings.timeLabel} · 全部 ${_store.enabledTargets.length} 项都打完了，安心下班。',
-          scheduled: _tzDateAtTime(date, settings),
-        );
-      } else {
-        if (!settings.remindOnIncomplete) continue;
-        await _zonedSchedule(
-          id: notificationIdFor(date),
-          title: '该打卡了 ⏰',
-          body: '今天还有 $remaining 项没打卡：${_pendingNames(date)}',
-          scheduled: _tzDateAtTime(date, settings),
-        );
       }
     }
   }
 
-  String _pendingNames(DateTime date) {
-    final done = _store.doneIds(date);
+  String _pendingNames(DateTime date, ReminderSlot slot) {
+    final done = _store.doneIds(date, slot);
     final names = _store.enabledTargets
         .where((t) => !done.contains(t.id))
         .map((t) => t.label)
@@ -167,27 +174,27 @@ class ReminderService {
     );
   }
 
-  /// 用户点了「去打卡」后调用：重排今天 + 未来通知（内容按新状态替换）。
+  /// 用户点了某时段的「去打卡」后调用：重排两个时段（内容按新状态替换）。
   Future<void> refreshAfterStateChange() => rescheduleAll();
 
-  /// 最后一项完成时，立刻弹一条确认（当天只弹一次）。
-  Future<void> showInstantConfirmIfNeeded() async {
+  /// 某时段最后一项完成时，立刻弹一条确认（该时段当天只弹一次）。
+  Future<void> showInstantConfirmIfNeeded(ReminderSlot slot) async {
     final settings = _store.settings;
     if (!settings.instantConfirm) return;
 
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    if (_store.instantConfirmDate == dateKey(today)) return; // 当天去重
+    if (_store.instantConfirmSent(today, slot)) return;
 
     await _plugin.show(
-      instantConfirmId,
-      '今日全部打卡完成 ✓',
+      instantConfirmIdFor(slot),
+      '${slot.label}打卡全部完成 ✓',
       '${_store.enabledTargets.length} 项都打完了，收工！',
       _details,
     );
-    await _store.setInstantConfirmDate(today);
+    await _store.markInstantConfirmSent(today, slot);
 
-    // 如果即时确认发过，19:00 的"已完成也通知"不再重复发。
+    // 即时确认发过，该时段设定时间的"已完成也通知"不再重复发。
     await rescheduleAll();
   }
 

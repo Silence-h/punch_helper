@@ -8,13 +8,15 @@ import '../models/checkin_target.dart';
 String dateKey(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-/// 本机持久化：目标清单、设置、每天的完成状态、人工覆盖的休息/补班日。
+/// 本机持久化：目标清单、设置、每天×时段的完成状态、人工覆盖的休息/补班日。
 class StateStore {
   static const _kTargets = 'targets_v1';
   static const _kSettings = 'settings_v1';
-  static const _kDonePrefix = 'done_v1_';
+  static const _kDonePrefixV2 = 'done_v2_';
+  static const _kDonePrefixV1 = 'done_v1_';
   static const _kOverridePrefix = 'override_v1_';
-  static const _kInstantConfirmDate = 'instant_confirm_date_v1';
+  static const _kInstantConfirmV2 = 'instant_confirm_v2_';
+  static const _kInstantConfirmV1 = 'instant_confirm_date_v1';
 
   final SharedPreferences _prefs;
 
@@ -80,47 +82,76 @@ class StateStore {
   Future<void> saveSettings(AppSettings value) =>
       _prefs.setString(_kSettings, jsonEncode(value.toJson()));
 
-  // ---------- 完成状态 ----------
+  // ---------- 完成状态（按 日期 + 时段） ----------
 
-  /// 某天已完成的目标 id 集合。
-  Set<String> doneIds(DateTime date) {
-    final raw = _prefs.getStringList('$_kDonePrefix${dateKey(date)}');
-    return raw == null ? <String>{} : raw.toSet();
+  String _doneKey(DateTime date, ReminderSlot slot) =>
+      '$_kDonePrefixV2${dateKey(date)}_${slot.key}';
+
+  /// 某天某时段已完成的目标 id 集合。
+  /// 旧版单时段数据（done_v1_DATE）在升级后视为"下班"时段，避免丢失。
+  Set<String> doneIds(DateTime date, ReminderSlot slot) {
+    final v2 = _prefs.getStringList(_doneKey(date, slot));
+    if (v2 != null) return v2.toSet();
+    if (slot == ReminderSlot.evening) {
+      final legacy = _prefs.getStringList('$_kDonePrefixV1${dateKey(date)}');
+      if (legacy != null) return legacy.toSet();
+    }
+    return <String>{};
   }
 
-  Future<void> setDoneIds(DateTime date, Set<String> ids) =>
-      _prefs.setStringList('$_kDonePrefix${dateKey(date)}', ids.toList());
+  Future<void> setDoneIds(DateTime date, ReminderSlot slot, Set<String> ids) =>
+      _prefs.setStringList(_doneKey(date, slot), ids.toList());
 
-  Future<void> markDone(DateTime date, String targetId) async {
-    final ids = doneIds(date);
+  Future<void> markDone(DateTime date, ReminderSlot slot, String targetId) async {
+    final ids = doneIds(date, slot);
     ids.add(targetId);
-    await setDoneIds(date, ids);
+    await setDoneIds(date, slot, ids);
   }
 
-  Future<void> unmarkAll(DateTime date) =>
-      _prefs.remove('$_kDonePrefix${dateKey(date)}');
+  /// 重置某一天；slot 为空表示两个时段都重置。
+  Future<void> unmarkAll(DateTime date, {ReminderSlot? slot}) async {
+    if (slot == null) {
+      for (final s in ReminderSlot.values) {
+        await _prefs.remove(_doneKey(date, s));
+      }
+    } else {
+      await _prefs.remove(_doneKey(date, slot));
+    }
+    // 顺带清掉旧版 key，避免升级后"重置不干净"
+    await _prefs.remove('$_kDonePrefixV1${dateKey(date)}');
+  }
 
-  /// 当天是否所有启用的目标都完成了。
-  bool isAllDone(DateTime date) {
+  /// 某天某时段是否所有启用的目标都完成了。
+  bool isAllDone(DateTime date, ReminderSlot slot) {
     final enabled = enabledTargets;
     if (enabled.isEmpty) return false;
-    final done = doneIds(date);
+    final done = doneIds(date, slot);
     return enabled.every((t) => done.contains(t.id));
   }
 
-  /// 还剩几项没完成。
-  int remainingCount(DateTime date) {
+  /// 某天某时段还剩几项没完成。
+  int remainingCount(DateTime date, ReminderSlot slot) {
     final enabled = enabledTargets;
-    final done = doneIds(date);
+    final done = doneIds(date, slot);
     return enabled.where((t) => !done.contains(t.id)).length;
   }
 
-  // ---------- 即时确认去重 ----------
+  // ---------- 即时确认去重（按 日期 + 时段） ----------
 
-  String? get instantConfirmDate => _prefs.getString(_kInstantConfirmDate);
+  bool instantConfirmSent(DateTime date, ReminderSlot slot) {
+    if (_prefs.getBool('$_kInstantConfirmV2${dateKey(date)}_${slot.key}') == true) {
+      return true;
+    }
+    // 旧版单时段记录视为下班时段
+    if (slot == ReminderSlot.evening &&
+        _prefs.getString(_kInstantConfirmV1) == dateKey(date)) {
+      return true;
+    }
+    return false;
+  }
 
-  Future<void> setInstantConfirmDate(DateTime date) =>
-      _prefs.setString(_kInstantConfirmDate, dateKey(date));
+  Future<void> markInstantConfirmSent(DateTime date, ReminderSlot slot) =>
+      _prefs.setBool('$_kInstantConfirmV2${dateKey(date)}_${slot.key}', true);
 
   // ---------- 人工覆盖：今天休息 / 今天补班 ----------
 
@@ -137,11 +168,13 @@ class StateStore {
   Future<void> resetAll() async {
     final keys = _prefs.getKeys();
     for (final k in keys) {
-      if (k.startsWith(_kDonePrefix) ||
+      if (k.startsWith(_kDonePrefixV2) ||
+          k.startsWith(_kDonePrefixV1) ||
           k.startsWith(_kOverridePrefix) ||
+          k.startsWith(_kInstantConfirmV2) ||
           k == _kTargets ||
           k == _kSettings ||
-          k == _kInstantConfirmDate) {
+          k == _kInstantConfirmV1) {
         await _prefs.remove(k);
       }
     }
