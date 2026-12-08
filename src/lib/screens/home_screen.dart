@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models/app_settings.dart';
 import '../models/checkin_target.dart';
 import '../services/app_launcher.dart';
 import '../services/holiday_calendar.dart';
@@ -57,19 +58,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   List<CheckinTarget> get _targets => widget.store.enabledTargets;
 
-  bool get _allDone => widget.store.isAllDone(_today);
-
-  Future<void> _onCheckin(CheckinTarget target) async {
-    // 1) 点按钮即算完成（无二次确认）
-    await widget.store.markDone(_today, target.id);
+  Future<void> _onCheckin(ReminderSlot slot, CheckinTarget target) async {
+    // 1) 点按钮即算该时段完成（无二次确认）
+    await widget.store.markDone(_today, slot, target.id);
     setState(() {});
 
     // 2) 重排通知：当天状态变化即时生效
     await widget.reminders.refreshAfterStateChange();
 
-    // 3) 如果这是最后一项，按需弹即时确认
-    if (widget.store.isAllDone(_today)) {
-      await widget.reminders.showInstantConfirmIfNeeded();
+    // 3) 如果这是该时段最后一项，按需弹即时确认
+    if (widget.store.isAllDone(_today, slot)) {
+      await widget.reminders.showInstantConfirmIfNeeded(slot);
     }
 
     // 4) 跳转目标 App / 网页。失败也保持"已完成"，并给出提示。
@@ -84,12 +83,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _resetToday() async {
+  Future<void> _resetSlot(ReminderSlot slot) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('重置今日打卡？'),
-        content: const Text('今天所有完成标记会被清除，可重新走一遍流程。'),
+        title: Text('重置${slot.label}打卡？'),
+        content: Text('${slot.label}时段的完成标记会被清除，可重新走一遍流程。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -103,7 +102,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (confirmed != true) return;
-    await widget.store.unmarkAll(_today);
+    await widget.store.unmarkAll(_today, slot: slot);
     await widget.reminders.refreshAfterStateChange();
     setState(() {});
   }
@@ -112,19 +111,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final targets = _targets;
-    final doneIds = widget.store.doneIds(_today);
-    final remaining = widget.store.remainingCount(_today);
     final settings = widget.store.settings;
     final override = widget.store.dateOverride(_today);
     final isWorkday = widget.calendar.isWorkday(_today, settings, override);
 
-    // 下一个未完成项：用来高亮
-    int? nextIndex;
-    for (var i = 0; i < targets.length; i++) {
-      if (!doneIds.contains(targets[i].id)) {
-        nextIndex = i;
-        break;
-      }
+    final activeSlots =
+        ReminderSlot.values.where((s) => settings.enabledFor(s)).toList();
+
+    // 先算出时段区块列表，避免在 collection-if 的 else 分支里用展开运算符。
+    final List<Widget> slotSections;
+    if (targets.isEmpty) {
+      slotSections = <Widget>[];
+    } else if (activeSlots.isEmpty) {
+      slotSections = [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              '上班和下班提醒都关闭了，去设置里打开至少一个时段。',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: colorScheme.onSurface.withOpacity(0.6)),
+            ),
+          ),
+        ),
+      ];
+    } else {
+      slotSections = activeSlots
+          .map((slot) => _buildSlotSection(context, colorScheme, slot, settings, targets))
+          .toList();
     }
 
     return Scaffold(
@@ -154,7 +168,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           children: [
-            _buildHeader(context, colorScheme, isWorkday, remaining),
+            _buildHeader(context, colorScheme, isWorkday, activeSlots),
             const SizedBox(height: 18),
             if (targets.isEmpty)
               Card(
@@ -188,42 +202,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
               )
             else
-              ...List.generate(targets.length, (i) {
-                final t = targets[i];
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: TargetCard(
-                    target: t,
-                    order: i + 1,
-                    done: doneIds.contains(t.id),
-                    isNext: nextIndex == i,
-                    onTap: () => _onCheckin(t),
-                  ),
-                );
-              }),
-            const SizedBox(height: 8),
-            if (_allDone)
-              Container(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                alignment: Alignment.center,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.celebration_outlined, color: colorScheme.primary),
-                    const SizedBox(width: 8),
-                    Text('今日全部完成，安心下班 🎉',
-                        style: TextStyle(
-                            color: colorScheme.primary,
-                            fontWeight: FontWeight.w600)),
-                  ],
-                ),
-              ),
-            TextButton.icon(
-              onPressed: _resetToday,
-              icon: const Icon(Icons.restart_alt, size: 16),
-              label: const Text('重置今日状态'),
-            ),
-            const SizedBox(height: 8),
+              ...slotSections,
+            const SizedBox(height: 20),
             Center(
               child: OutlinedButton.icon(
                 onPressed: () async {
@@ -245,7 +225,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 24),
             Text(
-              '下次提醒：${settings.timeLabel}${isWorkday ? '' : '（今天休息，不提醒）'}\n'
+              '上班 ${settings.timeLabelFor(ReminderSlot.morning)} · '
+              '下班 ${settings.timeLabelFor(ReminderSlot.evening)}\n'
               '数据仅存本机 · 不联网 · 不读取企业微信',
               textAlign: TextAlign.center,
               style: TextStyle(
@@ -260,10 +241,98 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// 单个时段区块：上班 / 下班，各自独立的目标卡片与完成状态。
+  Widget _buildSlotSection(
+    BuildContext context,
+    ColorScheme colorScheme,
+    ReminderSlot slot,
+    AppSettings settings,
+    List<CheckinTarget> targets,
+  ) {
+    final doneSet = widget.store.doneIds(_today, slot);
+    final remaining = widget.store.remainingCount(_today, slot);
+    final isAllDone = widget.store.isAllDone(_today, slot);
+
+    // 下一个未完成项：用来高亮
+    int? nextIndex;
+    for (var i = 0; i < targets.length; i++) {
+      if (!doneSet.contains(targets[i].id)) {
+        nextIndex = i;
+        break;
+      }
+    }
+
+    return Card(
+      color: colorScheme.surface,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  slot == ReminderSlot.morning
+                      ? Icons.wb_sunny_outlined
+                      : Icons.nights_stay_outlined,
+                  color: colorScheme.primary,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${slot.label}打卡 · ${settings.timeLabelFor(slot)}',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: colorScheme.onSurface,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  isAllDone ? '已完成' : '还剩 $remaining 项',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: isAllDone ? colorScheme.primary : colorScheme.onSurface.withOpacity(0.6),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ...List.generate(targets.length, (i) {
+              final t = targets[i];
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: TargetCard(
+                  target: t,
+                  order: i + 1,
+                  done: doneSet.contains(t.id),
+                  isNext: nextIndex == i,
+                  onTap: () => _onCheckin(slot, t),
+                ),
+              );
+            }),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => _resetSlot(slot),
+                icon: const Icon(Icons.restart_alt, size: 14),
+                label: Text('重置${slot.label}'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildHeader(BuildContext context, ColorScheme colorScheme,
-      bool isWorkday, int remaining) {
+      bool isWorkday, List<ReminderSlot> activeSlots) {
     final now = DateTime.now();
     final weekday = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][now.weekday - 1];
+    final totalPending = activeSlots.fold<int>(
+      0,
+      (sum, s) => sum + widget.store.remainingCount(_today, s),
+    );
     return Card(
       color: colorScheme.primaryContainer,
       child: Padding(
@@ -277,7 +346,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 8),
             Text(
-              _allDone ? '今天的任务都完成了' : '还有 $remaining 项待打卡',
+              totalPending == 0 ? '今天的任务都完成了' : '还有 $totalPending 项待打卡',
               style: TextStyle(
                 fontSize: 26,
                 fontWeight: FontWeight.bold,

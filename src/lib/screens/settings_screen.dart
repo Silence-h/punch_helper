@@ -82,16 +82,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await _reload();
   }
 
-  Future<void> _pickTime() async {
+  Future<void> _pickTime(ReminderSlot slot) async {
     final s = widget.store.settings;
     final picked = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay(hour: s.reminderHour, minute: s.reminderMinute),
+      initialTime: TimeOfDay(
+        hour: s.hourFor(slot),
+        minute: s.minuteFor(slot),
+      ),
     );
     if (picked == null) return;
-    await widget.store.saveSettings(
-      s.copyWith(reminderHour: picked.hour, reminderMinute: picked.minute),
-    );
+    final next = slot == ReminderSlot.morning
+        ? s.copyWith(reminderHour: picked.hour, reminderMinute: picked.minute)
+        : s.copyWith(eveningHour: picked.hour, eveningMinute: picked.minute);
+    await widget.store.saveSettings(next);
     await _reload();
   }
 
@@ -166,14 +170,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
         children: [
-          _sectionTitle('通知'),
-          ListTile(
-            leading: const Icon(Icons.schedule),
-            title: const Text('提醒时间'),
-            subtitle: Text('每天 ${s.timeLabel}，只提醒一次'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _pickTime,
+          _sectionTitle('通知时段'),
+          SwitchListTile(
+            secondary: const Icon(Icons.wb_sunny_outlined),
+            title: const Text('上班提醒'),
+            subtitle: Text('每天 ${s.timeLabelFor(ReminderSlot.morning)}'),
+            value: s.morningEnabled,
+            onChanged: (v) => _setSetting((x) => x.copyWith(morningEnabled: v)),
           ),
+          ListTile(
+            leading: const SizedBox(width: 24),
+            title: const Text('上班提醒时间'),
+            subtitle: Text(s.timeLabelFor(ReminderSlot.morning)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _pickTime(ReminderSlot.morning),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.nights_stay_outlined),
+            title: const Text('下班提醒'),
+            subtitle: Text('每天 ${s.timeLabelFor(ReminderSlot.evening)}'),
+            value: s.eveningEnabled,
+            onChanged: (v) => _setSetting((x) => x.copyWith(eveningEnabled: v)),
+          ),
+          ListTile(
+            leading: const SizedBox(width: 24),
+            title: const Text('下班提醒时间'),
+            subtitle: Text(s.timeLabelFor(ReminderSlot.evening)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _pickTime(ReminderSlot.evening),
+          ),
+
+          _sectionTitle('通知内容'),
           SwitchListTile(
             secondary: const Icon(Icons.notifications_active_outlined),
             title: const Text('未完成提醒'),
@@ -191,7 +218,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           SwitchListTile(
             secondary: const Icon(Icons.bolt_outlined),
             title: const Text('完成时立刻弹确认'),
-            subtitle: const Text('点完最后一项马上弹；当天不重复'),
+            subtitle: const Text('点完某时段最后一项马上弹；每个时段当天各一次'),
             value: s.instantConfirm,
             onChanged: (v) => _setSetting((x) => x.copyWith(instantConfirm: v)),
           ),
